@@ -18,12 +18,24 @@ object DrawerLogic {
         mode: DrawerMode,
         assignments: Map<String, String>,
         recentComponents: List<String>,
-        searchQuery: String
+        searchQuery: String,
+        appSortOrder: AppSortOrder = AppSortOrder.ALPHABETICAL,
+        manualOrders: Map<String, List<String>> = emptyMap()
     ): List<InstalledApp> {
         return when (mode) {
-            is DrawerMode.Tab -> visibleApps
-                .filter { assignments[it.componentKey] == mode.tabId }
-                .sortedBy { it.label.lowercase() }
+            is DrawerMode.Tab -> {
+                val tabApps = visibleApps.filter { assignments[it.componentKey] == mode.tabId }
+                if (appSortOrder == AppSortOrder.MANUAL) {
+                    val orderList = manualOrders[mode.tabId].orEmpty()
+                    val orderIndex = orderList.withIndex().associate { it.value to it.index }
+                    tabApps.sortedWith(
+                        compareBy<InstalledApp> { orderIndex[it.componentKey] ?: Int.MAX_VALUE }
+                            .thenBy { it.label.lowercase() }
+                    )
+                } else {
+                    tabApps.sortedBy { it.label.lowercase() }
+                }
+            }
 
             is DrawerMode.Letter -> visibleApps
                 .filter { it.letterBucket == mode.char }
@@ -64,6 +76,38 @@ object DrawerLogic {
         return next
     }
 
+    fun updateManualOrderOnAssign(
+        currentManualOrders: Map<String, List<String>>,
+        componentKey: String,
+        newTabId: String?
+    ): Map<String, List<String>> {
+        val next = currentManualOrders.mapValues { (_, list) ->
+            list.filterNot { it == componentKey }
+        }.toMutableMap()
+        if (newTabId != null) {
+            val existing = next[newTabId].orEmpty()
+            next[newTabId] = existing + componentKey
+        }
+        return next
+    }
+
+    fun reorderAppInTab(
+        currentManualOrders: Map<String, List<String>>,
+        tabId: String,
+        currentDisplayedKeys: List<String>,
+        fromKey: String,
+        toKey: String
+    ): Map<String, List<String>> {
+        if (fromKey == toKey) return currentManualOrders
+        val mutable = currentDisplayedKeys.toMutableList()
+        val fromIdx = mutable.indexOf(fromKey)
+        val toIdx = mutable.indexOf(toKey)
+        if (fromIdx == -1 || toIdx == -1) return currentManualOrders
+        val moved = mutable.removeAt(fromIdx)
+        mutable.add(toIdx, moved)
+        return currentManualOrders + (tabId to mutable)
+    }
+
     fun recordRecent(
         currentRecents: List<String>,
         componentKey: String,
@@ -79,6 +123,9 @@ object DrawerLogic {
     ): DrawerPersistedState {
         return state.copy(
             assignments = state.assignments.filterKeys { it in installedKeys },
+            manualOrders = state.manualOrders.mapValues { (_, list) ->
+                list.filter { it in installedKeys }
+            },
             hiddenComponents = state.hiddenComponents.filterTo(mutableSetOf()) { it in installedKeys },
             recentComponents = state.recentComponents.filter { it in installedKeys }
         )

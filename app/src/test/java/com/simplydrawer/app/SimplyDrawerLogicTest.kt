@@ -1,5 +1,6 @@
 package com.simplydrawer.app
 
+import com.simplydrawer.app.data.AppSortOrder
 import com.simplydrawer.app.data.DrawerLogic
 import com.simplydrawer.app.data.DrawerMode
 import com.simplydrawer.app.data.DrawerPersistedState
@@ -16,6 +17,7 @@ class SimplyDrawerLogicTest {
     private val sampleApps = listOf(
         InstalledApp("com.bca/Main", "com.bca", "Main", "BCA mobile"),
         InstalledApp("com.brimo/Main", "com.brimo", "Main", "BRImo"),
+        InstalledApp("com.jago/Main", "com.jago", "Main", "Jago"),
         InstalledApp("com.chatgpt/Main", "com.chatgpt", "Main", "ChatGPT"),
         InstalledApp("com.claude/Main", "com.claude", "Main", "Claude"),
         InstalledApp("com.onepass/Main", "com.onepass", "Main", "1Password")
@@ -41,35 +43,48 @@ class SimplyDrawerLogicTest {
     }
 
     @Test
-    fun filterApps_sortsAlphabeticallyInsideTabAndGlobalLetter() {
+    fun filterApps_supportsAlphabeticalAndManualOrdering() {
         val assignments = mapOf(
             "com.brimo/Main" to "banking",
-            "com.bca/Main" to "banking"
+            "com.bca/Main" to "banking",
+            "com.jago/Main" to "banking"
         )
-        val tabApps = DrawerLogic.filterApps(
+
+        val alphaApps = DrawerLogic.filterApps(
             visibleApps = sampleApps,
             mode = DrawerMode.Tab("banking"),
             assignments = assignments,
             recentComponents = emptyList(),
-            searchQuery = ""
+            searchQuery = "",
+            appSortOrder = AppSortOrder.ALPHABETICAL
         )
-        assertEquals(listOf("BCA mobile", "BRImo"), tabApps.map { it.label })
+        assertEquals(listOf("BCA mobile", "BRImo", "Jago"), alphaApps.map { it.label })
 
-        val cApps = DrawerLogic.filterApps(
+        val reordered = DrawerLogic.reorderAppInTab(
+            currentManualOrders = emptyMap(),
+            tabId = "banking",
+            currentDisplayedKeys = listOf("com.bca/Main", "com.brimo/Main", "com.jago/Main"),
+            fromKey = "com.jago/Main",
+            toKey = "com.bca/Main"
+        )
+        val manualApps = DrawerLogic.filterApps(
             visibleApps = sampleApps,
-            mode = DrawerMode.Letter('c'),
+            mode = DrawerMode.Tab("banking"),
             assignments = assignments,
             recentComponents = emptyList(),
-            searchQuery = ""
+            searchQuery = "",
+            appSortOrder = AppSortOrder.MANUAL,
+            manualOrders = reordered
         )
-        assertEquals(listOf("ChatGPT", "Claude"), cApps.map { it.label })
+        assertEquals(listOf("Jago", "BCA mobile", "BRImo"), manualApps.map { it.label })
     }
 
     @Test
-    fun backupJsonRoundTrip_preservesTabsAndAssignments() {
+    fun backupJsonRoundTrip_preservesManualOrdersAndAssignments() {
         val json = Json { prettyPrint = true; ignoreUnknownKeys = true; encodeDefaults = true }
         val original = DrawerPersistedState(
-            assignments = mapOf("com.bca/Main" to "banking"),
+            assignments = mapOf("com.bca/Main" to "banking", "com.jago/Main" to "banking"),
+            manualOrders = mapOf("banking" to listOf("com.jago/Main", "com.bca/Main")),
             hiddenComponents = setOf("com.onepass/Main")
         )
         val encoded = json.encodeToString(original)

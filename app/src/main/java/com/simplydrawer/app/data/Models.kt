@@ -30,22 +30,31 @@ enum class LaunchBehavior(val label: String) {
 }
 
 @Serializable
+enum class AppSortOrder(val label: String) {
+    ALPHABETICAL("Abjad (A–Z)"),
+    MANUAL("Manual Arrange")
+}
+
+@Serializable
 data class DrawerSettings(
     val accentPreset: AccentPreset = AccentPreset.EMERALD,
     val panelAlpha: Float = 0.78f,
     val gridColumns: Int = 5,
     val appNameStyle: AppNameStyle = AppNameStyle.ONE_LINE,
     val launchBehavior: LaunchBehavior = LaunchBehavior.FIRST_TAB,
+    val appSortOrder: AppSortOrder = AppSortOrder.ALPHABETICAL,
     val autoCloseAfterLaunch: Boolean = true,
     val hapticFeedback: Boolean = true
 )
 
 @Serializable
 data class DrawerPersistedState(
-    val version: Int = 1,
+    val version: Int = 2,
     val tabs: List<CategoryTab> = defaultTabs(),
     /** Map of componentKey ("package/activity") -> tabId (strictly 1 app = 1 tab) */
     val assignments: Map<String, String> = emptyMap(),
+    /** Map of tabId -> ordered list of componentKeys when AppSortOrder.MANUAL is active */
+    val manualOrders: Map<String, List<String>> = emptyMap(),
     val hiddenComponents: Set<String> = emptySet(),
     val recentComponents: List<String> = emptyList(),
     val lastTabId: String = "banking",

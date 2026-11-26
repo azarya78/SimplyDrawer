@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
                         onUpdateColumns = viewModel::updateGridColumns,
                         onUpdateNameStyle = viewModel::updateNameStyle,
                         onUpdateLaunchBehavior = viewModel::updateLaunchBehavior,
+                        onUpdateAppSortOrder = viewModel::updateAppSortOrder,
                         onUpdateAutoClose = viewModel::updateAutoClose,
                         onUpdateHaptic = viewModel::updateHaptic,
                         onAddTab = viewModel::addTab,
@@ -122,6 +123,7 @@ class MainActivity : ComponentActivity() {
                         onCloseSearch = { viewModel.handleSmartBack() },
                         onOpenSettings = viewModel::openSettings,
                         onAssignAppToTab = viewModel::assignAppToTab,
+                        onReorderApp = viewModel::reorderAppInTab,
                         onHideApp = { key ->
                             viewModel.hideApp(key)
                             toast("Aplikasi disembunyikan")

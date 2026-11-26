@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,6 +58,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +71,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -84,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.simplydrawer.app.SimplyDrawerUiState
 import com.simplydrawer.app.data.AppNameStyle
+import com.simplydrawer.app.data.AppSortOrder
 import com.simplydrawer.app.data.CategoryTab
 import com.simplydrawer.app.data.DrawerMode
 import com.simplydrawer.app.data.InstalledApp
@@ -107,6 +111,7 @@ fun DrawerScreen(
     onCloseSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     onAssignAppToTab: (String, String?) -> Unit,
+    onReorderApp: (String, String, String) -> Unit,
     onHideApp: (String) -> Unit,
     onOpenAppInfo: (InstalledApp) -> Unit,
     onOpenPlayStore: (InstalledApp) -> Unit,
@@ -117,6 +122,12 @@ fun DrawerScreen(
     val haptic = LocalHapticFeedback.current
     val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
 
+    val isManualTabMode = uiState.mode is DrawerMode.Tab && settings.appSortOrder == AppSortOrder.MANUAL
+    val gridState = rememberLazyGridState()
+    val latestDisplayedApps by rememberUpdatedState(uiState.displayedApps)
+    val latestMode by rememberUpdatedState(uiState.mode)
+
+    var draggedKey by remember { mutableStateOf<String?>(null) }
     var contextMenuApp by remember { mutableStateOf<InstalledApp?>(null) }
     var assignDialogApp by remember { mutableStateOf<InstalledApp?>(null) }
 
@@ -159,7 +170,6 @@ fun DrawerScreen(
                     shape = panelShape
                 )
                 .drawBehind {
-                    // Subtle top-edge ambient accent glow inspired by reference UI
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
@@ -203,19 +213,21 @@ fun DrawerScreen(
                 )
             }
 
-            // ZONE 1: Dynamic App Grid with Horizontal Tab Swipe
+            // ZONE 1: Dynamic App Grid with Horizontal Tab Swipe + Drag-and-Drop Reorder in Manual Mode
             var dragAccumulated by remember { mutableFloatStateOf(0f) }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .heightIn(min = 120.dp, max = screenHeightDp * 0.52f)
-                    .pointerInput(uiState.mode) {
+                    .pointerInput(uiState.mode, draggedKey) {
                         detectHorizontalDragGestures(
                             onDragStart = { dragAccumulated = 0f },
-                            onHorizontalDrag = { _, dragAmount -> dragAccumulated += dragAmount },
+                            onHorizontalDrag = { _, dragAmount ->
+                                if (draggedKey == null) dragAccumulated += dragAmount
+                            },
                             onDragEnd = {
-                                if (uiState.mode is DrawerMode.Tab) {
+                                if (draggedKey == null && uiState.mode is DrawerMode.Tab) {
                                     if (dragAccumulated < -110f) {
                                         pulse()
                                         onSwipeTab(1)
@@ -249,20 +261,87 @@ fun DrawerScreen(
                         )
                     }
                 } else {
+                    val gridDragModifier = if (isManualTabMode) {
+                        Modifier.pointerInput(isManualTabMode) {
+                            var startPos = Offset.Zero
+                            var totalDelta = Offset.Zero
+                            var movedBeyondSlop = false
+
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { offset ->
+                                    startPos = offset
+                                    totalDelta = Offset.Zero
+                                    movedBeyondSlop = false
+                                    val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                                        offset.x.toInt() in item.offset.x..(item.offset.x + item.size.width) &&
+                                            offset.y.toInt() in item.offset.y..(item.offset.y + item.size.height)
+                                    }
+                                    val key = hit?.key as? String
+                                    if (key != null) {
+                                        draggedKey = key
+                                        if (settings.hapticFeedback) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                    }
+                                },
+                                onDrag = { change, dragAmount ->
+                                    val activeKey = draggedKey ?: return@detectDragGesturesAfterLongPress
+                                    change.consume()
+                                    totalDelta += dragAmount
+                                    if (totalDelta.getDistance() > 22f) {
+                                        movedBeyondSlop = true
+                                    }
+                                    if (!movedBeyondSlop) return@detectDragGesturesAfterLongPress
+
+                                    val pointer = startPos + totalDelta
+                                    val target = gridState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                                        pointer.x.toInt() in item.offset.x..(item.offset.x + item.size.width) &&
+                                            pointer.y.toInt() in item.offset.y..(item.offset.y + item.size.height)
+                                    }
+                                    val targetKey = target?.key as? String
+                                    val tabId = (latestMode as? DrawerMode.Tab)?.tabId
+                                    if (tabId != null && targetKey != null && targetKey != activeKey) {
+                                        pulse()
+                                        onReorderApp(tabId, activeKey, targetKey)
+                                    }
+                                },
+                                onDragEnd = {
+                                    val activeKey = draggedKey
+                                    if (activeKey != null && !movedBeyondSlop) {
+                                        contextMenuApp = latestDisplayedApps.firstOrNull { it.componentKey == activeKey }
+                                    }
+                                    draggedKey = null
+                                },
+                                onDragCancel = {
+                                    draggedKey = null
+                                }
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Fixed(settings.gridColumns),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(gridDragModifier)
                     ) {
                         items(
                             items = uiState.displayedApps,
                             key = { it.componentKey }
                         ) { app ->
+                            val isDragging = draggedKey == app.componentKey
                             AppGridItem(
                                 app = app,
                                 nameStyle = settings.appNameStyle,
+                                isDragging = isDragging,
+                                accent = accent,
+                                handleLongClickLocally = !isManualTabMode,
                                 loadIcon = loadIcon,
                                 onClick = {
                                     pulse()
@@ -402,6 +481,9 @@ fun DrawerScreen(
 private fun AppGridItem(
     app: InstalledApp,
     nameStyle: AppNameStyle,
+    isDragging: Boolean,
+    accent: Color,
+    handleLongClickLocally: Boolean,
     loadIcon: suspend (InstalledApp) -> ImageBitmap?,
     onClick: () -> Unit,
     onLongClick: () -> Unit
@@ -410,15 +492,31 @@ private fun AppGridItem(
         value = loadIcon(app)
     }
 
+    val interactionModifier = if (handleLongClickLocally) {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                if (isDragging) {
+                    scaleX = 1.08f
+                    scaleY = 1.08f
+                    alpha = 0.92f
+                }
+            }
             .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
+            .background(if (isDragging) accent.copy(alpha = 0.16f) else Color.Transparent)
+            .border(
+                width = if (isDragging) 1.dp else 0.dp,
+                color = if (isDragging) accent.copy(alpha = 0.7f) else Color.Transparent,
+                shape = RoundedCornerShape(12.dp)
             )
+            .then(interactionModifier)
             .padding(vertical = 4.dp, horizontal = 2.dp)
     ) {
         if (iconBitmap != null) {

@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.simplydrawer.app.data.AccentPreset
 import com.simplydrawer.app.data.AppNameStyle
 import com.simplydrawer.app.data.AppRepository
+import com.simplydrawer.app.data.AppSortOrder
 import com.simplydrawer.app.data.CategoryTab
 import com.simplydrawer.app.data.DrawerLogic
 import com.simplydrawer.app.data.DrawerMode
@@ -47,7 +48,6 @@ class SimplyDrawerViewModel(application: Application) : AndroidViewModel(applica
     private val showSettingsFlow = MutableStateFlow(false)
 
     private var packageReceiver: BroadcastReceiver? = null
-    private var initialModeApplied = false
 
     val uiState: StateFlow<SimplyDrawerUiState> = combine(
         isLoadingFlow,
@@ -79,7 +79,9 @@ class SimplyDrawerViewModel(application: Application) : AndroidViewModel(applica
             mode = safeMode,
             assignments = persisted.assignments,
             recentComponents = persisted.recentComponents,
-            searchQuery = searchQuery
+            searchQuery = searchQuery,
+            appSortOrder = persisted.settings.appSortOrder,
+            manualOrders = persisted.manualOrders
         )
         val availableLetters = DrawerLogic.availableLetters(visible)
 
@@ -104,7 +106,6 @@ class SimplyDrawerViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             val persisted = prefsRepository.stateFlow.first()
             applyLaunchTab(persisted)
-            initialModeApplied = true
             refreshApps()
         }
         packageReceiver = appRepository.registerPackageReceiver {
@@ -201,12 +202,6 @@ class SimplyDrawerViewModel(application: Application) : AndroidViewModel(applica
         showSettingsFlow.value = false
     }
 
-    /**
-     * Smart Back:
-     * - If Settings is open -> close Settings (return true = handled)
-     * - If in Letter / Recent / Search mode -> return to last active Tab (return true = handled)
-     * - Otherwise -> return false so Activity closes drawer cleanly
-     */
     fun handleSmartBack(): Boolean {
         if (showSettingsFlow.value) {
             showSettingsFlow.value = false
@@ -239,7 +234,25 @@ class SimplyDrawerViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             prefsRepository.updateState { current ->
                 current.copy(
-                    assignments = DrawerLogic.assignAppToTab(current.assignments, componentKey, tabId)
+                    assignments = DrawerLogic.assignAppToTab(current.assignments, componentKey, tabId),
+                    manualOrders = DrawerLogic.updateManualOrderOnAssign(current.manualOrders, componentKey, tabId)
+                )
+            }
+        }
+    }
+
+    fun reorderAppInTab(tabId: String, fromKey: String, toKey: String) {
+        val currentDisplayedKeys = uiState.value.displayedApps.map { it.componentKey }
+        viewModelScope.launch {
+            prefsRepository.updateState { current ->
+                current.copy(
+                    manualOrders = DrawerLogic.reorderAppInTab(
+                        currentManualOrders = current.manualOrders,
+                        tabId = tabId,
+                        currentDisplayedKeys = currentDisplayedKeys,
+                        fromKey = fromKey,
+                        toKey = toKey
+                    )
                 )
             }
         }
@@ -296,10 +309,12 @@ class SimplyDrawerViewModel(application: Application) : AndroidViewModel(applica
                 if (current.tabs.size <= 1) return@updateState current
                 val remaining = current.tabs.filterNot { it.id == tabId }
                 val cleanedAssignments = current.assignments.filterValues { it != tabId }
+                val cleanedManualOrders = current.manualOrders - tabId
                 val nextLast = if (current.lastTabId == tabId) remaining.first().id else current.lastTabId
                 current.copy(
                     tabs = remaining,
                     assignments = cleanedAssignments,
+                    manualOrders = cleanedManualOrders,
                     lastTabId = nextLast
                 )
             }
@@ -350,6 +365,12 @@ class SimplyDrawerViewModel(application: Application) : AndroidViewModel(applica
     fun updateLaunchBehavior(behavior: LaunchBehavior) {
         viewModelScope.launch {
             prefsRepository.updateState { it.copy(settings = it.settings.copy(launchBehavior = behavior)) }
+        }
+    }
+
+    fun updateAppSortOrder(order: AppSortOrder) {
+        viewModelScope.launch {
+            prefsRepository.updateState { it.copy(settings = it.settings.copy(appSortOrder = order)) }
         }
     }
 

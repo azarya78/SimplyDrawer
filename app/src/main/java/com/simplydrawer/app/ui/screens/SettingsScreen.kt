@@ -24,8 +24,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.simplydrawer.app.SimplyDrawerUiState
 import com.simplydrawer.app.data.AccentPreset
 import com.simplydrawer.app.data.AppNameStyle
+import com.simplydrawer.app.data.AppSortOrder
 import com.simplydrawer.app.data.CategoryTab
 import com.simplydrawer.app.data.LaunchBehavior
 
@@ -68,6 +71,7 @@ fun SettingsScreen(
     onUpdateColumns: (Int) -> Unit,
     onUpdateNameStyle: (AppNameStyle) -> Unit,
     onUpdateLaunchBehavior: (LaunchBehavior) -> Unit,
+    onUpdateAppSortOrder: (AppSortOrder) -> Unit,
     onUpdateAutoClose: (Boolean) -> Unit,
     onUpdateHaptic: (Boolean) -> Unit,
     onAddTab: (String) -> Unit,
@@ -85,13 +89,180 @@ fun SettingsScreen(
     val accent = Color(settings.accentPreset.colorHex)
 
     var selectedSection by remember { mutableIntStateOf(0) }
-    var selectedManageTabId by remember(uiState.persisted.tabs) {
-        mutableStateOf(uiState.persisted.tabs.firstOrNull()?.id.orEmpty())
-    }
+    var bulkAssignTabId by remember { mutableStateOf<String?>(null) }
+    var bulkSearchQuery by remember { mutableStateOf("") }
     var onlyUncategorized by remember { mutableStateOf(false) }
     var newTabName by remember { mutableStateOf("") }
     var renamingTab by remember { mutableStateOf<CategoryTab?>(null) }
     var renameText by remember { mutableStateOf("") }
+
+    // Dedicated Sub-Menu Screen: Bulk Assign for a specific Tab
+    val activeBulkTab = bulkAssignTabId?.let { id ->
+        uiState.persisted.tabs.firstOrNull { it.id == id }
+    }
+    if (activeBulkTab != null) {
+        val uncategorizedCount = uiState.visibleApps.count { it.componentKey !in uiState.persisted.assignments }
+        val q = bulkSearchQuery.trim().lowercase()
+        val bulkApps = uiState.visibleApps
+            .filter { (!onlyUncategorized || it.componentKey !in uiState.persisted.assignments) }
+            .filter { q.isEmpty() || it.label.lowercase().contains(q) }
+            .sortedBy { it.label.lowercase() }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xF50B0E14))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                IconButton(onClick = {
+                    bulkAssignTabId = null
+                    bulkSearchQuery = ""
+                }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Kembali ke Manage Tabs",
+                        tint = Color.White
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Bulk Assign: ${activeBulkTab.name}",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val assignedCount = uiState.persisted.assignments.values.count { it == activeBulkTab.id }
+                    Text(
+                        text = "$assignedCount aplikasi di tab ini • 1 aplikasi = 1 tab",
+                        color = Color(0xFF9CA3AF),
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                OutlinedTextField(
+                    value = bulkSearchQuery,
+                    onValueChange = { bulkSearchQuery = it },
+                    placeholder = { Text("Cari aplikasi...", fontSize = 12.sp) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = Color(0xFF9CA3AF),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OptionChip(
+                    label = "Belum Masuk ($uncategorizedCount)",
+                    selected = onlyUncategorized,
+                    accent = accent,
+                    onClick = { onlyUncategorized = !onlyUncategorized }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                item { Spacer(modifier = Modifier.height(4.dp)) }
+                items(bulkApps, key = { it.componentKey }) { app ->
+                    val assignedTabId = uiState.persisted.assignments[app.componentKey]
+                    val inThisTab = assignedTabId == activeBulkTab.id
+                    val otherTabName = if (assignedTabId != null && !inThisTab) {
+                        uiState.persisted.tabs.firstOrNull { it.id == assignedTabId }?.name
+                    } else null
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (inThisTab) accent.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.04f))
+                            .border(
+                                1.dp,
+                                if (inThisTab) accent.copy(alpha = 0.45f) else Color.Transparent,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable {
+                                onAssignAppToTab(
+                                    app.componentKey,
+                                    if (inThisTab) null else activeBulkTab.id
+                                )
+                            }
+                            .padding(horizontal = 12.dp, vertical = 11.dp)
+                    ) {
+                        Text(
+                            text = app.label,
+                            color = Color(0xFFE5E7EB),
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (otherTabName != null) {
+                            Text(
+                                text = otherTabName,
+                                color = Color(0xFF9CA3AF),
+                                fontSize = 10.sp,
+                                modifier = Modifier
+                                    .padding(end = 8.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (inThisTab) accent else Color.Transparent)
+                                .border(
+                                    1.5.dp,
+                                    if (inThisTab) accent else Color(0xFF6B7280),
+                                    RoundedCornerShape(6.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (inThisTab) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = Color(0xFF0A0D12),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                item { Spacer(modifier = Modifier.height(16.dp)) }
+            }
+        }
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -122,7 +293,7 @@ fun SettingsScreen(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = "v1.0",
+                text = "v1.1",
                 color = Color(0xFF9CA3AF),
                 fontSize = 11.sp,
                 modifier = Modifier.padding(end = 8.dp)
@@ -313,20 +484,46 @@ fun SettingsScreen(
             }
 
             1 -> {
-                val selectedTab = uiState.persisted.tabs.firstOrNull { it.id == selectedManageTabId }
-                    ?: uiState.persisted.tabs.firstOrNull()
-                val uncategorizedCount = uiState.visibleApps.count { it.componentKey !in uiState.persisted.assignments }
-                val bulkApps = uiState.visibleApps
-                    .filter { !onlyUncategorized || it.componentKey !in uiState.persisted.assignments }
-                    .sortedBy { it.label.lowercase() }
-
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    item { Spacer(modifier = Modifier.height(4.dp)) }
+                    item { Spacer(modifier = Modifier.height(2.dp)) }
+
+                    // Global App Sort Order (Abjad A-Z vs Manual Arrange)
+                    item {
+                        SettingsCard(title = "Urutan Aplikasi di Semua Tab") {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                AppSortOrder.entries.forEach { order ->
+                                    OptionChip(
+                                        label = order.label,
+                                        selected = settings.appSortOrder == order,
+                                        accent = accent,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onUpdateAppSortOrder(order) }
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = if (settings.appSortOrder == AppSortOrder.MANUAL) {
+                                    "Mode Manual aktif: tekan tahan & geser (drag & drop) ikon aplikasi langsung di grid utama untuk mengubah posisinya."
+                                } else {
+                                    "Mode Abjad aktif: aplikasi di setiap tab otomatis tersusun rapi dari A hingga Z."
+                                },
+                                color = Color(0xFF9CA3AF),
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+
+                    // Add new tab
                     item {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -354,31 +551,41 @@ fun SettingsScreen(
                         }
                     }
 
+                    item {
+                        Text(
+                            text = "Ketuk salah satu tab untuk membuka sub-menu Bulk Assign:",
+                            color = Color(0xFF9CA3AF),
+                            fontSize = 11.sp
+                        )
+                    }
+
+                    // Clean Tab List (each item opens dedicated Bulk Assign sub-menu)
                     items(uiState.persisted.tabs.size) { index ->
                         val tab = uiState.persisted.tabs[index]
-                        val isSel = tab.id == selectedTab?.id
                         val count = uiState.persisted.assignments.values.count { it == tab.id }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (isSel) accent.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f))
-                                .border(
-                                    1.dp,
-                                    if (isSel) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .clickable { selectedManageTabId = tab.id }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.045f))
+                                .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                                .clickable { bulkAssignTabId = tab.id }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
-                            Text(
-                                text = "${tab.name} ($count)",
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tab.name,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "$count aplikasi • Bulk Assign",
+                                    color = Color(0xFF9CA3AF),
+                                    fontSize = 11.sp
+                                )
+                            }
                             IconButton(
                                 onClick = {
                                     renamingTab = tab
@@ -404,97 +611,15 @@ fun SettingsScreen(
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Hapus", tint = Color(0xFFFB7185), modifier = Modifier.size(16.dp))
                                 }
                             }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = "Buka Bulk Assign",
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
 
-                    if (selectedTab != null) {
-                        item {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "Bulk Assign → ${selectedTab.name}",
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                OptionChip(
-                                    label = "Belum Masuk Tab ($uncategorizedCount)",
-                                    selected = onlyUncategorized,
-                                    accent = accent,
-                                    onClick = { onlyUncategorized = !onlyUncategorized }
-                                )
-                            }
-                        }
-
-                        items(bulkApps, key = { it.componentKey }) { app ->
-                            val assignedTabId = uiState.persisted.assignments[app.componentKey]
-                            val inThisTab = assignedTabId == selectedTab.id
-                            val otherTabName = if (assignedTabId != null && !inThisTab) {
-                                uiState.persisted.tabs.firstOrNull { it.id == assignedTabId }?.name
-                            } else null
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.White.copy(alpha = 0.04f))
-                                    .clickable {
-                                        onAssignAppToTab(
-                                            app.componentKey,
-                                            if (inThisTab) null else selectedTab.id
-                                        )
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = app.label,
-                                    color = Color(0xFFE5E7EB),
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (otherTabName != null) {
-                                    Text(
-                                        text = otherTabName,
-                                        color = Color(0xFF9CA3AF),
-                                        fontSize = 10.sp,
-                                        modifier = Modifier
-                                            .padding(end = 8.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color.White.copy(alpha = 0.08f))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (inThisTab) accent else Color.Transparent)
-                                        .border(
-                                            1.5.dp,
-                                            if (inThisTab) accent else Color(0xFF6B7280),
-                                            RoundedCornerShape(6.dp)
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (inThisTab) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = Color(0xFF0A0D12),
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
                     item { Spacer(modifier = Modifier.height(16.dp)) }
                 }
             }
@@ -511,7 +636,7 @@ fun SettingsScreen(
                     item {
                         SettingsCard(title = "Backup & Restore JSON") {
                             Text(
-                                text = "Simpan atau pulihkan seluruh konfigurasi tab, daftar aplikasi per tab, hidden apps, dan tampilan dalam file JSON.",
+                                text = "Simpan atau pulihkan seluruh konfigurasi tab, daftar & urutan manual aplikasi per tab, hidden apps, dan tampilan dalam file JSON.",
                                 color = Color(0xFF9CA3AF),
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp
