@@ -293,7 +293,7 @@ fun SettingsScreen(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = "v1.1",
+                text = "v1.2",
                 color = Color(0xFF9CA3AF),
                 fontSize = 11.sp,
                 modifier = Modifier.padding(end = 8.dp)

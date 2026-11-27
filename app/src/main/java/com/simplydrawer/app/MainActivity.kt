@@ -3,13 +3,14 @@ package com.simplydrawer.app
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -60,9 +61,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
-        configureWindowBlur()
+        disableWindowTransition()
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -70,7 +74,7 @@ class MainActivity : ComponentActivity() {
             BackHandler {
                 val handled = viewModel.handleSmartBack()
                 if (!handled) {
-                    finish()
+                    dismissDrawer()
                 }
             }
 
@@ -111,8 +115,9 @@ class MainActivity : ComponentActivity() {
                 } else {
                     DrawerScreen(
                         uiState = uiState,
+                        getCachedIconSync = viewModel::getCachedIconSync,
                         loadIcon = viewModel::loadIcon,
-                        onDismiss = { finish() },
+                        onDismiss = ::dismissDrawer,
                         onLaunchApp = { app -> launchInstalledApp(app, uiState.persisted.settings.autoCloseAfterLaunch) },
                         onSelectTab = viewModel::selectTab,
                         onSwipeTab = viewModel::swipeTab,
@@ -139,15 +144,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        disableWindowTransition()
         viewModel.onDrawerReopened()
     }
 
-    private fun configureWindowBlur() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-            window.attributes = window.attributes.apply {
-                blurBehindRadius = 48
-            }
+    private fun dismissDrawer() {
+        // Keep Activity & Compose tree hot in RAM instead of destroying via finish()
+        moveTaskToBack(true)
+        disableWindowTransition()
+    }
+
+    private fun disableWindowTransition() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
         }
     }
 
@@ -160,7 +173,7 @@ class MainActivity : ComponentActivity() {
         runCatching {
             startActivity(intent)
             viewModel.recordAppLaunched(app.componentKey)
-            if (autoClose) finish()
+            if (autoClose) dismissDrawer()
         }.onFailure {
             toast("Tidak dapat membuka ${app.label}")
         }

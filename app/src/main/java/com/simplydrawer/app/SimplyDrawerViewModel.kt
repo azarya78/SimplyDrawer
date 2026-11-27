@@ -7,7 +7,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.simplydrawer.app.data.AccentPreset
 import com.simplydrawer.app.data.AppNameStyle
-import com.simplydrawer.app.data.AppRepository
 import com.simplydrawer.app.data.AppSortOrder
 import com.simplydrawer.app.data.CategoryTab
 import com.simplydrawer.app.data.DrawerLogic
@@ -15,7 +14,6 @@ import com.simplydrawer.app.data.DrawerMode
 import com.simplydrawer.app.data.DrawerPersistedState
 import com.simplydrawer.app.data.InstalledApp
 import com.simplydrawer.app.data.LaunchBehavior
-import com.simplydrawer.app.data.PreferencesRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,11 +36,13 @@ data class SimplyDrawerUiState(
 
 class SimplyDrawerViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val appRepository = AppRepository(application)
-    private val prefsRepository = PreferencesRepository(application)
+    private val appInstance = application as SimplyDrawerApp
+    private val appRepository = appInstance.appRepository
+    private val prefsRepository = appInstance.prefsRepository
 
-    private val allAppsFlow = MutableStateFlow<List<InstalledApp>>(emptyList())
-    private val isLoadingFlow = MutableStateFlow(true)
+    private val cachedInitialApps = appRepository.loadCachedAppsSync()
+    private val allAppsFlow = MutableStateFlow(cachedInitialApps)
+    private val isLoadingFlow = MutableStateFlow(cachedInitialApps.isEmpty())
     private val modeFlow = MutableStateFlow<DrawerMode>(DrawerMode.Tab("banking"))
     private val searchQueryFlow = MutableStateFlow("")
     private val showSettingsFlow = MutableStateFlow(false)
@@ -99,17 +99,35 @@ class SimplyDrawerViewModel(application: Application) : AndroidViewModel(applica
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = SimplyDrawerUiState()
+        initialValue = SimplyDrawerUiState(
+            isLoading = cachedInitialApps.isEmpty(),
+            allApps = cachedInitialApps,
+            visibleApps = cachedInitialApps,
+            availableLetters = DrawerLogic.availableLetters(cachedInitialApps)
+        )
     )
 
     init {
         viewModelScope.launch {
             val persisted = prefsRepository.stateFlow.first()
             applyLaunchTab(persisted)
-            refreshApps()
+
+            // Pre-warm icons for the active tab immediately from disk cache
+            if (cachedInitialApps.isNotEmpty()) {
+                val activeTabId = (modeFlow.value as? DrawerMode.Tab)?.tabId
+                val launchApps = if (activeTabId != null) {
+                    cachedInitialApps.filter { persisted.assignments[it.componentKey] == activeTabId }
+                } else {
+                    cachedInitialApps.take(25)
+                }
+                launch { appRepository.prewarmIcons(launchApps) }
+            }
+
+            // Silently sync fresh app list from PackageManager in background
+            refreshApps(clearIcons = false)
         }
         packageReceiver = appRepository.registerPackageReceiver {
-            refreshApps()
+            refreshApps(clearIcons = false)
         }
     }
 
@@ -142,7 +160,7 @@ class SimplyDrawerViewModel(application: Application) : AndroidViewModel(applica
 
     fun refreshApps(clearIcons: Boolean = false) {
         viewModelScope.launch {
-            if (clearIcons) appRepository.clearIconCache()
+            if (clearIcons) appRepository.clearIconCache(clearDisk = true)
             val apps = appRepository.loadInstalledApps()
             allAppsFlow.value = apps
             isLoadingFlow.value = false
@@ -153,6 +171,8 @@ class SimplyDrawerViewModel(application: Application) : AndroidViewModel(applica
             }
         }
     }
+
+    fun getCachedIconSync(componentKey: String): ImageBitmap? = appRepository.getCachedIconSync(componentKey)
 
     suspend fun loadIcon(app: InstalledApp): ImageBitmap? = appRepository.loadAppIcon(app)
 

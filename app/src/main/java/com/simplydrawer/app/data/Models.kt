@@ -72,6 +72,7 @@ data class DrawerPersistedState(
     }
 }
 
+@Serializable
 data class InstalledApp(
     val componentKey: String,
     val packageName: String,

@@ -99,6 +99,7 @@ private val KB_ROW_3_LETTERS = listOf('t', 'u', 'v', 'w', 'x', 'y', 'z')
 @Composable
 fun DrawerScreen(
     uiState: SimplyDrawerUiState,
+    getCachedIconSync: (String) -> ImageBitmap?,
     loadIcon: suspend (InstalledApp) -> ImageBitmap?,
     onDismiss: () -> Unit,
     onLaunchApp: (InstalledApp) -> Unit,
@@ -342,6 +343,7 @@ fun DrawerScreen(
                                 isDragging = isDragging,
                                 accent = accent,
                                 handleLongClickLocally = !isManualTabMode,
+                                initialIcon = getCachedIconSync(app.componentKey),
                                 loadIcon = loadIcon,
                                 onClick = {
                                     pulse()
@@ -484,12 +486,13 @@ private fun AppGridItem(
     isDragging: Boolean,
     accent: Color,
     handleLongClickLocally: Boolean,
+    initialIcon: ImageBitmap?,
     loadIcon: suspend (InstalledApp) -> ImageBitmap?,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val iconBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = app.componentKey) {
-        value = loadIcon(app)
+    val iconBitmap by produceState<ImageBitmap?>(initialValue = initialIcon, key1 = app.componentKey) {
+        if (value == null) value = loadIcon(app)
     }
 
     val interactionModifier = if (handleLongClickLocally) {
